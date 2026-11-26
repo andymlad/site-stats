@@ -70,7 +70,7 @@ a{color:var(--slate)}.small{font-size:13px;color:var(--muted)}
       <div class="seg" role="group" aria-label="Date range" id="range">
         <button data-r="today" aria-pressed="true">Today</button><button data-r="yesterday" aria-pressed="false">Yesterday</button><button data-r="7" aria-pressed="false">7 days</button><button data-r="30" aria-pressed="false">30 days</button>
       </div>
-      <select id="every" aria-label="Auto refresh"><option value="0">No auto refresh</option><option value="60">Refresh every 1 min</option><option value="120">Every 2 min</option><option value="300">Every 5 min</option><option value="900">Every 15 min</option></select>
+      <select id="every" aria-label="Auto refresh"><option value="0">No auto refresh</option><option value="120">Refresh every 2 min</option><option value="300">Every 5 min</option><option value="900">Every 15 min</option></select>
       <button class="b red" id="now" type="button">↻ Refresh</button>
       <button class="b" id="copy" type="button">Copy summary</button>
       <button class="b" id="gear" type="button" aria-expanded="false">Settings</button>
@@ -100,7 +100,7 @@ const DEF_SITES = [
   { name: 'Random Number', code: 'random' }, { name: 'Self-Employed Tools', code: 'selfemployedtools' }];
 const COLS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
 const ls = { get(k, d){ try { const v = localStorage.getItem('gcdash-' + k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } }, set(k, v){ try { localStorage.setItem('gcdash-' + k, JSON.stringify(v)); } catch(e){} }, del(k){ try { localStorage.removeItem('gcdash-' + k); } catch(e){} } };
-const st = { key: ls.get('key', ''), sites: ls.get('sites', DEF_SITES), range: ls.get('range', 'today'), every: ls.get('every', 300), data: {}, prev: {}, at: null, busy: false };
+const st = { key: ls.get('key', ''), sites: ls.get('sites', DEF_SITES), range: ls.get('range', 'today'), every: (e => e === 0 ? 0 : Math.max(120, e))(ls.get('every', 300)), data: {}, prev: {}, at: null, busy: false };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => Number(n || 0).toLocaleString('en-GB');
@@ -127,7 +127,12 @@ async function refresh(){
   if(!st.key){ openSetup(true); $('meta').textContent = 'Add your GoatCounter API key in Settings to start.'; return; }
   st.busy = true; $('now').disabled = true; $('now').textContent = 'Loading…';
   const sp = span();
-  const res = await Promise.allSettled(st.sites.map(s => loadSite(s, sp)));
+  // One site at a time (GoatCounter limits how fast we can ask), showing progress as we go.
+  const res = [];
+  for(const [i, s] of st.sites.entries()){
+    $('now').textContent = `Loading ${i + 1} of ${st.sites.length}…`;
+    try { res.push({ status: 'fulfilled', value: await loadSite(s, sp) }); } catch(e){ res.push({ status: 'rejected', reason: e }); }
+  }
   st.prev = {}; for(const [code, d] of Object.entries(st.data)) if(d && !d.error) st.prev[code] = d.total.total;
   st.data = {}; st.sites.forEach((s, i) => { st.data[s.code] = res[i].status === 'fulfilled' ? res[i].value : { error: res[i].reason.message }; });
   st.lastRange = st.range; st.at = new Date(); st.busy = false; $('now').disabled = false; $('now').textContent = '↻ Refresh';
@@ -187,7 +192,7 @@ function axisLabels(n, sp){
 function draw(){
   const svg = $('chart'), W = svg.clientWidth, H = svg.clientHeight; if(!W || !st.series) return;
   const n = Math.max(...st.series.map(s => s.v.length), st.sp.hourly ? 24 : 1), pad = 26, top = 8;
-  const sums = Array.from({ length: n }, (_, i) => st.series.reduce((a, s) => a + (s.v[i] || 0), 0)), max = Math.max(...sums, 1);
+  const sums = Array.from({ length: n }, (_, i) => st.series.reduce((a, s) => a + (s.v[i] || 0), 0)), max = Math.max(2, Math.ceil(Math.max(...sums) / 2) * 2);
   const bw = (W - 30) / n, lab = axisLabels(n, st.sp), narrow = W < 520, nowH = st.range === 'today' ? new Date().getHours() : -1;
   let out = '';
   for(let g = 0; g <= 2; g++){ const y = top + (H - pad - top) * (1 - g / 2), v = Math.round(max * g / 2); out += `<line x1="30" x2="${W}" y1="${y}" y2="${y}" stroke="var(--rule)"/><text x="24" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`; }

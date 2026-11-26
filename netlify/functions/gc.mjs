@@ -1,6 +1,7 @@
 // Fetches one GoatCounter site's stats for a date range, server-side (no CORS problems).
 // The API key comes from the browser in the Authorization header and is passed straight on – it is never stored here.
-const PAGES = ['toprefs', 'locations', 'systems', 'browsers'];
+const PAGES = ['toprefs', 'locations', 'systems'];
+const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export default async (req) => {
   const u = new URL(req.url);
@@ -14,16 +15,23 @@ export default async (req) => {
 
   const base = `https://${site}.goatcounter.com/api/v0/stats/`;
   const q = `start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+  // One request at a time, spaced out, with a retry if GoatCounter says "slow down" (429).
   const get = async (path, extra = '') => {
-    const r = await fetch(`${base}${path}?${q}${extra}`, { headers: { Authorization: auth, 'Content-Type': 'application/json' } });
-    const text = await r.text();
+    let r, text;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      r = await fetch(`${base}${path}?${q}${extra}`, { headers: { Authorization: auth, 'Content-Type': 'application/json' } });
+      text = await r.text();
+      if (r.status !== 429) break;
+      const ra = Math.min(4, Number(r.headers.get('retry-after')) || (attempt + 1) * 1.5);
+      await wait(ra * 1000);
+    }
     if (!r.ok) { const e = new Error(text.slice(0, 200) || r.statusText); e.status = r.status; throw e; }
     return JSON.parse(text);
   };
   try {
-    const [total, hits, ...rest] = await Promise.all([get('total'), get('hits', '&limit=12'), ...PAGES.map(p => get(p, '&limit=6'))]);
-    const out = { total, hits };
-    PAGES.forEach((p, i) => { out[p] = rest[i]; });
+    const out = { total: await get('total') };
+    await wait(250); out.hits = await get('hits', '&limit=12');
+    for (const p of PAGES) { await wait(250); out[p] = await get(p, '&limit=6'); }
     return Response.json(out, { headers: { 'cache-control': 'no-store' } });
   } catch (e) {
     const s = e.status || 502;
