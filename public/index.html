@@ -36,6 +36,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media(max-width:720px){.hero{grid-template-columns:minmax(0,1fr)}}
 .big b{display:block;font:700 clamp(56px,9vw,96px)/1 'Source Serif 4',serif;font-variant-numeric:tabular-nums}
 .big span{color:var(--muted)}.delta{display:inline-block;margin-left:6px;font:700 15px Inter;color:var(--red)}
+.extra{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--muted);margin-top:6px}.extra b{color:var(--ink);font-variant-numeric:tabular-nums}.big .extra{font-size:15px;margin-top:10px}.big .extra b{display:inline;font:700 17px/1.4 Inter,sans-serif}.extra .hot{color:var(--red)}.extra .hot b{color:var(--red)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:10px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
 .fig{position:relative;min-height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
 .sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0;border-top:1px solid var(--rule);margin-top:8px}
@@ -86,12 +87,12 @@ a{color:var(--slate)}.small{font-size:13px;color:var(--muted)}
   </form>
 
   <div class="hero">
-    <div class="big"><b id="all">–</b><span id="allLbl">visits today</span><span class="delta" id="allDelta"></span></div>
+    <div class="big"><b id="all">–</b><span id="allLbl">visits today</span><span class="delta" id="allDelta"></span><div class="extra" id="extra"></div></div>
     <div><div class="fig" id="fig" role="img" aria-label="Visits by hour"><svg id="chart"></svg></div><div class="legend" id="legend"></div></div>
   </div>
 </div>
 <div class="band" style="padding-top:0"><div class="sites" id="sites"></div>
-  <p class="small">Counts come straight from GoatCounter (visits, as shown on its dashboard). Your own visits aren’t counted on browsers where you’ve turned on the GoatCounter toggle.</p></div>
+  <p class="small">Counts come straight from GoatCounter. Visits are people opening pages; tool uses and contact forms are counted separately. Your own visits aren’t counted on browsers where you’ve turned on the GoatCounter toggle.</p></div>
 
 <script>
 {
@@ -133,24 +134,36 @@ async function refresh(){
     $('now').textContent = `Loading ${i + 1} of ${st.sites.length}…`;
     try { res.push({ status: 'fulfilled', value: await loadSite(s, sp) }); } catch(e){ res.push({ status: 'rejected', reason: e }); }
   }
-  st.prev = {}; for(const [code, d] of Object.entries(st.data)) if(d && !d.error) st.prev[code] = d.total.total;
+  st.prev = {}; if(st.lastRange === st.range) for(const [code, d] of Object.entries(st.data)) if(d && !d.error) st.prev[code] = nums(d).visits;
   st.data = {}; st.sites.forEach((s, i) => { st.data[s.code] = res[i].status === 'fulfilled' ? res[i].value : { error: res[i].reason.message }; });
   st.lastRange = st.range; st.at = new Date(); st.busy = false; $('now').disabled = false; $('now').textContent = '↻ Refresh';
   render(sp);
 }
 
+const CONTACT = 'use-contact-form-sent';
+function nums(d){
+  const hits = (d.hits && d.hits.hits) || [], total = d.total.total || 0, ev = d.total.total_events || 0;
+  const c = hits.find(h => h.path === CONTACT);
+  return { visits: Math.max(0, total - ev), uses: Math.max(0, ev - (c ? c.count : 0)), contact: c ? c.count : 0,
+    pages: hits.filter(h => !h.event), tools: hits.filter(h => h.event && h.path !== CONTACT) };
+}
 function hoursOf(d, sp){
   if(!d || d.error || !d.total || !d.total.stats) return [];
-  if(sp.hourly){ const out = Array(24).fill(0); d.total.stats.forEach(s => (s.hourly || []).forEach((v, h) => { if(h < 24) out[h] += v; })); return out; }
-  return d.total.stats.map(s => s.daily || 0);
+  // Visits only: add up the page (non-event) rows, so tool uses don't inflate the chart
+  const pages = nums(d).pages, days = d.total.stats.map(s => s.day);
+  if(sp.hourly){ const out = Array(24).fill(0); pages.forEach(p => (p.stats || []).forEach(s => (s.hourly || []).forEach((v, h) => { if(h < 24) out[h] += v; }))); return out; }
+  return days.map(day => pages.reduce((a, p) => a + ((p.stats || []).find(s => s.day === day)?.daily || 0), 0));
 }
 
 function render(sp){
   $('headline').textContent = sp.title; $('allLbl').textContent = sp.label;
   const ok = st.sites.filter(s => st.data[s.code] && !st.data[s.code].error);
-  const all = ok.reduce((a, s) => a + (st.data[s.code].total.total || 0), 0);
-  const prevAll = ok.reduce((a, s) => a + (st.prev[s.code] ?? st.data[s.code].total.total), 0);
+  const N = Object.fromEntries(ok.map(s => [s.code, nums(st.data[s.code])]));
+  const all = ok.reduce((a, s) => a + N[s.code].visits, 0);
+  const prevAll = ok.reduce((a, s) => a + (st.prev[s.code] ?? N[s.code].visits), 0);
+  const uses = ok.reduce((a, s) => a + N[s.code].uses, 0), forms = ok.reduce((a, s) => a + N[s.code].contact, 0);
   $('all').textContent = fmt(all);
+  $('extra').innerHTML = `<span><b>${fmt(uses)}</b> tool uses</span><span class="${forms ? 'hot' : ''}"><b>${fmt(forms)}</b> contact form${forms === 1 ? '' : 's'} sent</span>`;
   $('allDelta').textContent = all > prevAll ? `+${fmt(all - prevAll)} since last refresh` : '';
   const t = st.at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   $('meta').textContent = `Updated ${t}` + (st.every ? ` · refreshes every ${st.every >= 60 ? st.every / 60 + ' min' : st.every + ' s'}` : ' · auto refresh off') + (ok.length < st.sites.length ? ` · ${st.sites.length - ok.length} site(s) couldn’t load` : '');
@@ -172,12 +185,15 @@ function card(s, i, sp){
   const d = st.data[s.code], c = COLS[i % 4], link = `https://${encodeURIComponent(s.code)}.goatcounter.com`;
   const head = `<header><h2>${esc(s.name)}</h2><a class="small" href="${link}" target="_blank" rel="noopener">GoatCounter ↗</a></header>`;
   if(!d || d.error) return `<section class="site" style="--c:${c}">${head}<div class="err">${esc(d ? d.error : 'Not loaded')}</div></section>`;
-  const n = d.total.total || 0, p = st.prev[s.code], delta = p != null && n > p ? `<span class="delta">+${fmt(n - p)} new</span>` : '';
-  const pages = (d.hits.hits || []).map(h => ({ name: h.title ? `${h.path} – ${h.title}` : h.path, count: h.count }));
+  const x = nums(d), n = x.visits, p = st.prev[s.code], delta = p != null && n > p ? `<span class="delta">+${fmt(n - p)} new</span>` : '';
+  const pages = x.pages.map(h => ({ name: h.title ? `${h.path} – ${h.title}` : h.path, count: h.count }));
+  const tools = x.tools.map(h => ({ name: h.path.replace(/^use-/, ''), count: h.count }));
   return `<section class="site" style="--c:${c}">${head}
     <div class="n">${fmt(n)}${delta}</div><div class="small">${esc(sp.label)}</div>
+    <div class="extra"><span><b>${fmt(x.uses)}</b> tool uses</span><span class="${x.contact ? 'hot' : ''}"><b>${fmt(x.contact)}</b> contact form${x.contact === 1 ? '' : 's'}</span></div>
     <div class="spark" data-i="${i}" role="img" aria-label="${esc(s.name)} visits ${sp.hourly ? 'by hour' : 'by day'}"><svg></svg></div>
     <h3>Pages</h3><ul class="rows">${list(pages, 'name', 8)}</ul>
+    <h3>Most-used tools</h3><ul class="rows">${list(tools, 'name', 5)}</ul>
     <h3>Where visitors came from</h3><ul class="rows">${list(d.toprefs && d.toprefs.stats, 'name', 5)}</ul>
     <h3>Countries</h3><ul class="rows">${list(d.locations && d.locations.stats, 'name', 5)}</ul>
     <h3>Devices</h3><ul class="rows">${list(d.systems && d.systems.stats, 'name', 4)}</ul>
@@ -239,8 +255,8 @@ document.addEventListener('visibilitychange', () => { if(!document.hidden && st.
 
 $('copy').addEventListener('click', async () => {
   if(!st.at) return;
-  const lines = [`${st.sp.title} – ${st.at.toLocaleString('en-GB')}`, `All sites: ${$('all').textContent}`];
-  st.sites.forEach(s => { const d = st.data[s.code]; lines.push(d && !d.error ? `${s.name}: ${fmt(d.total.total)} (top: ${(d.hits.hits || []).slice(0, 3).map(h => `${h.path} ${h.count}`).join(', ') || 'none'})` : `${s.name}: couldn’t load`); });
+  const lines = [`${st.sp.title} – ${st.at.toLocaleString('en-GB')}`, `All sites: ${$('all').textContent} visits · ${$('extra').textContent.replace(/\s+/g, ' ')}`];
+  st.sites.forEach(s => { const d = st.data[s.code]; if(!d || d.error){ lines.push(`${s.name}: couldn’t load`); return; } const x = nums(d); lines.push(`${s.name}: ${fmt(x.visits)} visits, ${fmt(x.uses)} tool uses, ${fmt(x.contact)} contact forms (top pages: ${x.pages.slice(0, 3).map(h => `${h.path} ${h.count}`).join(', ') || 'none'})`); });
   try { await navigator.clipboard.writeText(lines.join('\n')); $('copy').textContent = 'Copied ✓'; } catch(e){ $('copy').textContent = 'Copy blocked'; }
   setTimeout(() => { $('copy').textContent = 'Copy summary'; }, 1800);
 });

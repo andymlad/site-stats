@@ -30,7 +30,7 @@ export default async (req) => {
   };
   try {
     const out = { total: await get('total') };
-    await wait(250); out.hits = await get('hits', '&limit=12');
+    await wait(250); out.hits = await get('hits', '&limit=100'); // pages and events (tool uses, contact forms)
     for (const p of PAGES) { await wait(250); out[p] = await get(p, '&limit=6'); }
     return Response.json(out, { headers: { 'cache-control': 'no-store' } });
   } catch (e) {
