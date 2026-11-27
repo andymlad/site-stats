@@ -36,7 +36,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media(max-width:720px){.hero{grid-template-columns:minmax(0,1fr)}}
 .big b{display:block;font:700 clamp(56px,9vw,96px)/1 'Source Serif 4',serif;font-variant-numeric:tabular-nums}
 .big span{color:var(--muted)}.delta{display:inline-block;margin-left:6px;font:700 15px Inter;color:var(--red)}
-.extra{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--muted);margin-top:6px}.extra b{color:var(--ink);font-variant-numeric:tabular-nums}.big .extra{font-size:15px;margin-top:10px}.big .extra b{display:inline;font:700 17px/1.4 Inter,sans-serif}.extra .hot{color:var(--red)}.extra .hot b{color:var(--red)}
+.extra{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--muted);margin-top:6px}.extra b{color:var(--ink);font-variant-numeric:tabular-nums}.big .extra{font-size:15px;margin-top:10px}.big .extra b{display:inline;font:700 17px/1.4 Inter,sans-serif}.extra .good,.extra .good b{color:var(--s4)}.extra .hot{color:var(--red)}.extra .hot b{color:var(--red)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:10px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
 .fig{position:relative;min-height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
 .sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0;border-top:1px solid var(--rule);margin-top:8px}
@@ -92,7 +92,7 @@ a{color:var(--slate)}.small{font-size:13px;color:var(--muted)}
   </div>
 </div>
 <div class="band" style="padding-top:0"><div class="sites" id="sites"></div>
-  <p class="small">Counts come straight from GoatCounter. Visits are people opening pages; tool uses and contact forms are counted separately. Your own visits aren’t counted on browsers where you’ve turned on the GoatCounter toggle.</p></div>
+  <p class="small">Counts come straight from GoatCounter. Visits are people opening pages; “from search” counts visits referred by Google, Bing, DuckDuckGo and other search engines – the clearest sign of real visitors. Tool uses and contact forms are counted separately. Your own visits aren’t counted on browsers where you’ve turned on the GoatCounter toggle.</p></div>
 
 <script>
 {
@@ -141,11 +141,14 @@ async function refresh(){
 }
 
 const CONTACT = 'use-contact-form-sent';
+const SEARCH = /(^|[./ ])(google|bing|duckduckgo|yahoo|ecosia|yandex|baidu|startpage|search\.brave|qwant|ask|aol)([./ ]|$)/i;
 function nums(d){
   const hits = (d.hits && d.hits.hits) || [], total = d.total.total || 0, ev = d.total.total_events || 0;
   const c = hits.find(h => h.path === CONTACT);
-  return { visits: Math.max(0, total - ev), uses: Math.max(0, ev - (c ? c.count : 0)), contact: c ? c.count : 0,
-    pages: hits.filter(h => !h.event), tools: hits.filter(h => h.event && h.path !== CONTACT) };
+  const visits = Math.max(0, total - ev);
+  return { visits, uses: Math.max(0, ev - (c ? c.count : 0)), contact: c ? c.count : 0,
+    pages: hits.filter(h => !h.event), tools: hits.filter(h => h.event && h.path !== CONTACT),
+    search: ((d.toprefs && d.toprefs.stats) || []).filter(r => SEARCH.test(r.name || '')).reduce((a, r) => Math.min(visits, a + (r.count || 0)), 0) };
 }
 function hoursOf(d, sp){
   if(!d || d.error || !d.total || !d.total.stats) return [];
@@ -161,9 +164,9 @@ function render(sp){
   const N = Object.fromEntries(ok.map(s => [s.code, nums(st.data[s.code])]));
   const all = ok.reduce((a, s) => a + N[s.code].visits, 0);
   const prevAll = ok.reduce((a, s) => a + (st.prev[s.code] ?? N[s.code].visits), 0);
-  const uses = ok.reduce((a, s) => a + N[s.code].uses, 0), forms = ok.reduce((a, s) => a + N[s.code].contact, 0);
+  const uses = ok.reduce((a, s) => a + N[s.code].uses, 0), forms = ok.reduce((a, s) => a + N[s.code].contact, 0), search = ok.reduce((a, s) => a + N[s.code].search, 0);
   $('all').textContent = fmt(all);
-  $('extra').innerHTML = `<span><b>${fmt(uses)}</b> tool uses</span><span class="${forms ? 'hot' : ''}"><b>${fmt(forms)}</b> contact form${forms === 1 ? '' : 's'} sent</span>`;
+  $('extra').innerHTML = `<span class="${search ? 'good' : ''}"><b>${fmt(search)}</b> from search engines</span><span><b>${fmt(uses)}</b> tool uses</span><span class="${forms ? 'hot' : ''}"><b>${fmt(forms)}</b> contact form${forms === 1 ? '' : 's'} sent</span>`;
   $('allDelta').textContent = all > prevAll ? `+${fmt(all - prevAll)} since last refresh` : '';
   const t = st.at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   $('meta').textContent = `Updated ${t}` + (st.every ? ` · refreshes every ${st.every >= 60 ? st.every / 60 + ' min' : st.every + ' s'}` : ' · auto refresh off') + (ok.length < st.sites.length ? ` · ${st.sites.length - ok.length} site(s) couldn’t load` : '');
@@ -190,7 +193,7 @@ function card(s, i, sp){
   const tools = x.tools.map(h => ({ name: h.path.replace(/^use-/, ''), count: h.count }));
   return `<section class="site" style="--c:${c}">${head}
     <div class="n">${fmt(n)}${delta}</div><div class="small">${esc(sp.label)}</div>
-    <div class="extra"><span><b>${fmt(x.uses)}</b> tool uses</span><span class="${x.contact ? 'hot' : ''}"><b>${fmt(x.contact)}</b> contact form${x.contact === 1 ? '' : 's'}</span></div>
+    <div class="extra"><span class="${x.search ? 'good' : ''}"><b>${fmt(x.search)}</b> from search</span><span><b>${fmt(x.uses)}</b> tool uses</span><span class="${x.contact ? 'hot' : ''}"><b>${fmt(x.contact)}</b> contact form${x.contact === 1 ? '' : 's'}</span></div>
     <div class="spark" data-i="${i}" role="img" aria-label="${esc(s.name)} visits ${sp.hourly ? 'by hour' : 'by day'}"><svg></svg></div>
     <h3>Pages</h3><ul class="rows">${list(pages, 'name', 8)}</ul>
     <h3>Most-used tools</h3><ul class="rows">${list(tools, 'name', 5)}</ul>
@@ -256,7 +259,7 @@ document.addEventListener('visibilitychange', () => { if(!document.hidden && st.
 $('copy').addEventListener('click', async () => {
   if(!st.at) return;
   const lines = [`${st.sp.title} – ${st.at.toLocaleString('en-GB')}`, `All sites: ${$('all').textContent} visits · ${$('extra').textContent.replace(/\s+/g, ' ')}`];
-  st.sites.forEach(s => { const d = st.data[s.code]; if(!d || d.error){ lines.push(`${s.name}: couldn’t load`); return; } const x = nums(d); lines.push(`${s.name}: ${fmt(x.visits)} visits, ${fmt(x.uses)} tool uses, ${fmt(x.contact)} contact forms (top pages: ${x.pages.slice(0, 3).map(h => `${h.path} ${h.count}`).join(', ') || 'none'})`); });
+  st.sites.forEach(s => { const d = st.data[s.code]; if(!d || d.error){ lines.push(`${s.name}: couldn’t load`); return; } const x = nums(d); lines.push(`${s.name}: ${fmt(x.visits)} visits (${fmt(x.search)} from search engines), ${fmt(x.uses)} tool uses, ${fmt(x.contact)} contact forms (top pages: ${x.pages.slice(0, 3).map(h => `${h.path} ${h.count}`).join(', ') || 'none'})`); });
   try { await navigator.clipboard.writeText(lines.join('\n')); $('copy').textContent = 'Copied ✓'; } catch(e){ $('copy').textContent = 'Copy blocked'; }
   setTimeout(() => { $('copy').textContent = 'Copy summary'; }, 1800);
 });

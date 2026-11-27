@@ -31,7 +31,7 @@ export default async (req) => {
   try {
     const out = { total: await get('total') };
     await wait(250); out.hits = await get('hits', '&limit=100'); // pages and events (tool uses, contact forms)
-    for (const p of PAGES) { await wait(250); out[p] = await get(p, '&limit=6'); }
+    for (const p of PAGES) { await wait(250); out[p] = await get(p, p === 'toprefs' ? '&limit=50' : '&limit=6'); } // all referrers, to count search engines
     return Response.json(out, { headers: { 'cache-control': 'no-store' } });
   } catch (e) {
     const s = e.status || 502;
